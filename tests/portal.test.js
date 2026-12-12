@@ -153,20 +153,15 @@ test("API access, durable member workflows and authorization", async (t) => {
       assert.equal(saved.status, 201);
     },
   );
-  await t.test("bank payments fail closed when not configured", async () => {
-    assert.equal((await call("/donation-settings")).body.enabled, false);
-    assert.equal(
-      (
-        await call("/records", {
-          kind: "donation",
-          amount: 1000,
-          currency: "PKR",
-          fund: "gen",
-        })
-      ).status,
-      503,
-    );
+  await t.test("donation destination exposes configured IBAN and registration note", async () => {
+    const settings = (await call("/donation-settings")).body;
+    assert.equal(settings.enabled, true);
+    assert.equal(settings.bank.iban, "PK68MCIB0651008336380001");
+    assert.equal(settings.bank.bankName, "MCB Islamic Bank");
+    assert.equal(settings.registrationNoteEnabled, true);
+    assert.match(settings.registrationNote, /registration phase/i);
     assert.equal((await call("/receipt/fake")).status, 404);
+    assert.equal((await call("/admin/ihya/overview")).status, 403);
   });
   await t.test("logout invalidates session", async () => {
     await call("/auth/logout", {});

@@ -458,9 +458,18 @@ async function finishDonation() {
     );
     return;
   }
+  const bank = settings.bank || {};
+  const hasStructuredBank = Boolean(bank.bankName || bank.accountTitle || bank.iban);
+  const regNoteHtml =
+    settings.registrationNoteEnabled && settings.registrationNote
+      ? `<div class="bank-reg-note" role="note"><strong>Registration in progress</strong><p>${h(settings.registrationNote)}</p></div>`
+      : "";
+  const bankCardHtml = hasStructuredBank
+    ? `<div class="bank-dest-card" aria-label="Donation bank destination"><div class="bank-dest-head"><span>Donation destination · Bank transfer</span></div><dl class="bank-dest-list">${bank.bankName ? `<div><dt>Bank</dt><dd>${h(bank.bankName)}</dd></div>` : ""}${bank.accountTitle ? `<div><dt>Account title</dt><dd>${h(bank.accountTitle)}</dd></div>` : ""}${bank.iban ? `<div class="bank-dest-iban-row"><dt>IBAN</dt><dd><code class="bank-dest-iban">${h(bank.iban)}</code><button type="button" class="btn sm bank-copy-btn" data-live="copy-iban" data-value="${h(bank.iban)}">Copy IBAN</button></dd></div>` : ""}${bank.branch ? `<div><dt>Branch</dt><dd>${h(bank.branch)}</dd></div>` : ""}</dl>${bank.instructions ? `<p class="bank-dest-instructions">${h(bank.instructions)}</p>` : ""}</div>`
+    : `<p class="note" style="white-space:pre-wrap">${h(settings.bankDetails)}</p>`;
   openMd(
     "Bank transfer donation",
-    `<p class="eyebrow">Step 3 of 3 · Bank transfer</p>${donationSummary()}<p class="note" style="white-space:pre-wrap">${h(settings.bankDetails)}</p><p>${h(settings.notice)}</p><form class="form" data-live-form="donation">${!member ? `<div class="w note"><h3>Your donation tracking account</h3><p>Already a member? ${action("donation-login", "Sign in to continue")}</p><label class="chk"><input type="checkbox" name="createAccount" required> Create my member account using ${h(donationDraft.email)} so I can track this donation. My temporary password will be shown once after saving.</label></div>` : ""}<div class="w"><label for="donation-reference">Your bank transfer reference (optional)</label><input id="donation-reference" name="reference" maxlength="200" value="${h(donationDraft.reference || "")}"></div><p class="err w" role="alert"></p><button class="btn gold">Save transfer for review</button>${action("donation-edit", "Back to details")}<p class="note w">Saving this record does not move money. Transfer through your own bank. A receipt becomes available after the finance team verifies payment.</p></form>`,
+    `<p class="eyebrow">Step 3 of 3 · Bank transfer</p>${donationSummary()}${regNoteHtml}${bankCardHtml}<p>${h(settings.notice)}</p><form class="form" data-live-form="donation">${!member ? `<div class="w note"><h3>Your donation tracking account</h3><p>Already a member? ${action("donation-login", "Sign in to continue")}</p><label class="chk"><input type="checkbox" name="createAccount" required> Create my member account using ${h(donationDraft.email)} so I can track this donation. My temporary password will be shown once after saving.</label></div>` : ""}<div class="w"><label for="donation-reference">Your bank transfer reference (optional)</label><input id="donation-reference" name="reference" maxlength="200" value="${h(donationDraft.reference || "")}"></div><p class="err w" role="alert"></p><button class="btn gold">Save transfer for review</button>${action("donation-edit", "Back to details")}<p class="note w">Saving this record does not move money. Transfer through your own bank. A receipt becomes available after the finance team verifies payment.</p></form>`,
   );
 }
 async function runAction(button) {
@@ -509,6 +518,19 @@ async function runAction(button) {
   }
   if (key === "donation-edit") {
     await bankDonation();
+    return;
+  }
+  if (key === "copy-iban") {
+    try {
+      await navigator.clipboard.writeText(value);
+      const original = button.textContent;
+      button.textContent = "Copied";
+      setTimeout(() => {
+        button.textContent = original;
+      }, 2000);
+    } catch {
+      window.prompt("Copy IBAN:", value);
+    }
     return;
   }
   if (key === "donation-final") {
@@ -1170,3 +1192,84 @@ document.addEventListener(
   },
   true,
 );
+
+let siteConfig = null;
+function bannerCardHtml(banner, key) {
+  if (!banner || !banner.enabled || (!banner.title && !banner.message)) return "";
+  const tone = ["yellow", "emerald", "info", "neutral"].includes(banner.tone)
+    ? banner.tone
+    : "yellow";
+  const safeHref =
+    banner.linkHref && /^(#|\/|https:\/\/)/i.test(banner.linkHref)
+      ? banner.linkHref
+      : "";
+  const external = /^https:\/\//i.test(safeHref);
+  return `<div class="site-banner site-banner-${tone}" data-banner-key="${h(key)}" role="status"><div class="site-banner-body">${banner.title ? `<strong class="site-banner-title">${h(banner.title)}</strong>` : ""}${banner.message ? `<p class="site-banner-text">${h(banner.message)}</p>` : ""}</div>${safeHref && banner.linkLabel ? `<a class="btn sm site-banner-link" href="${h(safeHref)}"${external ? ' target="_blank" rel="noopener"' : ""}>${h(banner.linkLabel)}</a>` : ""}</div>`;
+}
+function resolveBannerKeys() {
+  const raw = (location.hash.slice(1) || "home").replace(/^\/+/, "");
+  const keys = ["global"];
+  if (raw === "portal" && S.pTab && S.pTab !== "over") {
+    keys.push("portal", "portal/" + S.pTab);
+  } else {
+    keys.push(raw);
+    const base = raw.split("/")[0];
+    if (base && base !== raw) keys.push(base);
+  }
+  return [...new Set(keys)];
+}
+function applySiteConfig() {
+  if (!siteConfig) return;
+  const view = $("#view");
+  if (!view) return;
+  view.querySelectorAll(".site-banner-stack").forEach((el) => el.remove());
+  const banners = siteConfig.banners || {};
+  const html = resolveBannerKeys()
+    .map((k) => bannerCardHtml(banners[k], k))
+    .filter(Boolean)
+    .join("");
+  if (html) {
+    const stack = document.createElement("div");
+    stack.className = "site-banner-stack wrap";
+    stack.innerHTML = html;
+    const crumbs = view.querySelector(".crumbs");
+    if (crumbs && crumbs.nextSibling) {
+      crumbs.parentNode.insertBefore(stack, crumbs.nextSibling);
+    } else if (crumbs) {
+      crumbs.parentNode.appendChild(stack);
+    } else {
+      view.prepend(stack);
+    }
+  }
+  const ov = siteConfig.overrides || {};
+  if (ov.heroTitle && (location.hash.slice(1) || "home") === "home" && LANG !== "ur") {
+    const h1 = view.querySelector(".hero h1");
+    if (h1) h1.textContent = ov.heroTitle;
+  }
+  if (ov.heroSubtitle && (location.hash.slice(1) || "home") === "home" && LANG !== "ur") {
+    const lead = view.querySelector(".hero .lead");
+    if (lead) lead.textContent = ov.heroSubtitle;
+  }
+  if (ov.footerNote) {
+    const copy = document.querySelector("footer .copy, footer .ft-note, footer small");
+    if (copy && !copy.dataset.origText) copy.dataset.origText = copy.textContent;
+    if (copy) copy.textContent = ov.footerNote;
+  }
+}
+const siteConfigBaseGo = go;
+go = () => {
+  siteConfigBaseGo();
+  applySiteConfig();
+};
+V.donate = () => {
+  setTimeout(() => bankDonation(), 0);
+  return V.home();
+};
+(async function loadSiteConfig() {
+  try {
+    siteConfig = await api("/public/site-config");
+    applySiteConfig();
+  } catch {
+    // Non-blocking: site works normally with built-in defaults.
+  }
+})();

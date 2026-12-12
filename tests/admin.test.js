@@ -308,4 +308,86 @@ test("local admin, bank-transfer review and resource management", async (t) => {
       );
     },
   );
+  await t.test(
+    "ihya admin CMS updates bank details, page banners, and fails closed when disabled",
+    async () => {
+      const overview = await call("/admin/ihya/overview");
+      assert.equal(overview.status, 200);
+      assert.equal(
+        overview.body.config.donation.bank.iban,
+        "PK68MCIB0651008336380001",
+      );
+      const savedBanners = await call(
+        "/admin/ihya/banners",
+        {
+          banners: {
+            home: {
+              enabled: true,
+              tone: "yellow",
+              title: "Registration in progress",
+              message: "Official bank account coming soon, inshaAllah.",
+            },
+            "portal/don": {
+              enabled: true,
+              tone: "emerald",
+              title: "Donor update",
+              message: "JazakAllah khair for your support.",
+            },
+          },
+        },
+        "PUT",
+      );
+      assert.equal(savedBanners.status, 200);
+      const pub = await call("/public/site-config");
+      assert.equal(pub.status, 200);
+      assert.equal(pub.body.banners.home.title, "Registration in progress");
+      assert.equal(pub.body.banners["portal/don"].tone, "emerald");
+
+      const disabled = await call(
+        "/admin/ihya/bank",
+        {
+          enabled: false,
+          bankName: "MCB Islamic Bank",
+          accountTitle: "Muhammad Usman Ghani",
+          iban: "PK68MCIB0651008336380001",
+          registrationNoteEnabled: true,
+          registrationNote: "Registration in progress.",
+          ilmaDonationsOpen: false,
+        },
+        "PUT",
+      );
+      assert.equal(disabled.status, 200);
+      assert.equal(disabled.body.donation.enabled, false);
+      assert.equal(disabled.body.ilmaDonationsOpen, false);
+      assert.equal(
+        (
+          await call("/records", {
+            kind: "donation",
+            amount: 500,
+            currency: "PKR",
+            fund: "gen",
+          })
+        ).status,
+        503,
+      );
+
+      // Re-enable for clean state
+      const enabled = await call(
+        "/admin/ihya/bank",
+        {
+          enabled: true,
+          bankName: "MCB Islamic Bank",
+          accountTitle: "Muhammad Usman Ghani",
+          iban: "PK68MCIB0651008336380001",
+          registrationNoteEnabled: true,
+          registrationNote:
+            "Ihya-e-Islam Organization is currently in its registration phase.",
+          ilmaDonationsOpen: true,
+        },
+        "PUT",
+      );
+      assert.equal(enabled.status, 200);
+      assert.equal(enabled.body.donation.enabled, true);
+    },
+  );
 });

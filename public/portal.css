@@ -298,6 +298,143 @@ textarea {
 .fund-media-head .fund-icon {
   width: 44px;
   height: 44px;
+  border-radius: 12px;
+}
+.bank-reg-note {
+  margin: 12px 0;
+  padding: 13px 15px;
+  border: 1px solid #eab308;
+  border-left: 4px solid #ca8a04;
+  border-radius: 12px;
+  background: #fefce8;
+  color: #713f12;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.bank-reg-note strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #854d0e;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.bank-reg-note p {
+  margin: 0;
+  color: #713f12;
+}
+.bank-dest-card {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--tint);
+}
+.bank-dest-head {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--em);
+  margin-bottom: 10px;
+}
+.bank-dest-list {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.bank-dest-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.bank-dest-list > div:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.bank-dest-list dt {
+  font-size: 13px;
+  color: var(--mut);
+  font-weight: 600;
+}
+.bank-dest-list dd {
+  margin: 0;
+  font-weight: 700;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bank-dest-iban {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  user-select: all;
+}
+.bank-dest-instructions {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--mut);
+}
+.site-banner-stack {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  padding-bottom: 4px;
+}
+.site-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  border: 1px solid #eab308;
+  border-left: 4px solid #ca8a04;
+  background: #fefce8;
+  color: #713f12;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.site-banner-body {
+  flex: 1 1 260px;
+}
+.site-banner-title {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 14.5px;
+}
+.site-banner-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.site-banner-emerald {
+  border-color: #10b981;
+  border-left-color: #059669;
+  background: #ecfdf5;
+  color: #064e3b;
+}
+.site-banner-info {
+  border-color: #60a5fa;
+  border-left-color: #2563eb;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+.site-banner-neutral {
+  border-color: var(--line);
+  border-left-color: var(--em);
+  background: var(--tint);
+  color: var(--ink);
 }
 .fund-media-head b {
   display: block;

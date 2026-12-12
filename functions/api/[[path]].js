@@ -1,5 +1,6 @@
 import { redactPrivateEmails } from "../../lib/email-privacy.js";
 import { contact } from "../../lib/contact.js";
+import { getSiteConfig, siteCms } from "../../lib/site-cms.js";
 import {
   platform,
   rolesFor,
@@ -7,6 +8,19 @@ import {
   assigned,
   audit,
 } from "../../lib/platform.js";
+const ALLOWED_CORS_RE =
+  /^(https:\/\/([a-z0-9-]+\.)?ilma\.live|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/i;
+function corsHeadersFor(request) {
+  const origin = request.headers.get("origin");
+  if (!origin || !ALLOWED_CORS_RE.test(origin)) return {};
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
+}
 const encoder = new TextEncoder();
 const jsonResponse = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), {
@@ -125,6 +139,7 @@ async function limit(db, key, max = 30) {
     fail("Too many attempts. Please try again in 15 minutes.", 429);
 }
 export async function onRequest({ request, env, params }) {
+  const cors = corsHeadersFor(request);
   try {
     const url = new URL(request.url),
       path =
@@ -132,20 +147,32 @@ export async function onRequest({ request, env, params }) {
         (Array.isArray(params.path)
           ? params.path.join("/")
           : params.path || "");
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: cors });
+    }
     const db = env.DB;
     if (!db) fail("Database is not configured.", 503);
     const method = request.method,
       write = !["GET", "HEAD"].includes(method);
-    if (write) {
+    const authHeader = request.headers.get("authorization") || "";
+    const bearerToken = authHeader.match(/^Bearer\s+([A-Za-z0-9_-]{16,256})$/i)?.[1] || "";
+    const allowCrossOriginApi =
+      Object.keys(cors).length > 0 &&
+      (Boolean(bearerToken) ||
+        path === "/auth/admin-token" ||
+        path === "/public/site-config" ||
+        path === "/donation-settings");
+    if (write && !allowCrossOriginApi) {
       const origin = request.headers.get("origin");
       if (origin && origin !== url.origin)
         fail("Request origin is not allowed.", 403);
       if (request.headers.get("sec-fetch-site") === "cross-site")
         fail("Request origin is not allowed.", 403);
     }
-    const rawToken = (request.headers.get("cookie") || "").match(
+    const cookieToken = (request.headers.get("cookie") || "").match(
       /(?:^|;\s*)session=([^;]+)/,
     )?.[1];
+    const rawToken = bearerToken || (allowCrossOriginApi ? "" : cookieToken);
     const user = rawToken
       ? await db
           .prepare(
@@ -168,7 +195,7 @@ export async function onRequest({ request, env, params }) {
           hiddenAddresses.filter((address) => address !== responseOwnerEmail),
         ),
         status,
-        headers,
+        { ...cors, ...headers },
       );
     const auth = () => {
       if (!user) fail("Please sign in.", 401);
@@ -191,6 +218,7 @@ export async function onRequest({ request, env, params }) {
         "/auth/logout",
         "/health",
         "/donation-settings",
+        "/public/site-config",
         "/resources",
       ].includes(path)
     )
@@ -236,7 +264,59 @@ export async function onRequest({ request, env, params }) {
       });
       if (handled) return handled;
     }
+    if (path === "/public/site-config" || path.startsWith("/admin/ihya")) {
+      const handled = await siteCms({
+        path,
+        method,
+        db,
+        user,
+        roles,
+        env,
+        json,
+        fail,
+        body: () => body(request),
+        id,
+      });
+      if (handled) return handled;
+    }
     if (path === "/health") return json({ ok: true });
+    if (path === "/auth/admin-token" && method === "POST") {
+      await limit(db, "auth-admin:" + ip, 20);
+      const b = await body(request),
+        e = email(b.email),
+        pw = text(b.password, 128);
+      const u = await db
+        .prepare("SELECT * FROM users WHERE email=?")
+        .bind(e)
+        .first();
+      const candidate = await password(
+        pw,
+        u?.password.split(":")[0] || "00000000000000000000000000000000",
+      );
+      if (!u || !same(candidate, u.password))
+        fail("Email or password is incorrect.", 401);
+      const userRoles = await rolesFor(db, u);
+      if (!permitted(userRoles, []))
+        fail(
+          "This account does not have Ihya-e-Islam administrator access.",
+          403,
+        );
+      responseOwnerEmail = u.email;
+      const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+      await db
+        .prepare("INSERT INTO sessions VALUES(?,?,?)")
+        .bind(await digest(token), u.id, Date.now() + 7 * 86400000)
+        .run();
+      return json({
+        token,
+        user: {
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          roles: userRoles,
+        },
+      });
+    }
     if (path === "/auth/me")
       return json({ user: user ? { ...user, roles } : null });
     if (["/auth/register", "/auth/login"].includes(path) && method === "POST") {
@@ -646,7 +726,8 @@ export async function onRequest({ request, env, params }) {
         data = { email: email(b.email) };
       } else if (kind === "donation") {
         if (!user && b.createAccount !== true) auth();
-        if (!env.BANK_DETAILS)
+        const siteCfg = await getSiteConfig(db, env);
+        if (!siteCfg.donation.enabled)
           fail(
             "Donations are not open yet. Bank details must be configured by the organization.",
             503,
@@ -750,14 +831,13 @@ export async function onRequest({ request, env, params }) {
         201,
       );
     }
-    if (path === "/donation-settings")
+    if (path === "/donation-settings") {
+      const siteCfg = await getSiteConfig(db, env);
       return json({
-        enabled: !!env.BANK_DETAILS,
-        bankDetails: env.BANK_DETAILS || "",
-        methods: ["bank"],
-        notice:
-          "Transfers are confirmed manually. A pledge is a reminder, not an automatic debit.",
+        ...siteCfg.donation,
+        ilmaDonationsOpen: siteCfg.ilmaDonationsOpen,
       });
+    }
     if (path === "/track" && method === "POST") {
       await limit(db, "track:" + ip, 30);
       const b = await body(request);
@@ -1049,6 +1129,7 @@ export async function onRequest({ request, env, params }) {
           : "The request could not be completed. Please try again.",
       },
       error.status || 500,
+      cors,
     );
   }
 }
