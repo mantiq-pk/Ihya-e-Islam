@@ -1323,10 +1323,13 @@ function applySiteConfig() {
     const builtinOv = pageCfg.builtinOverrides || {};
     nativeSections.forEach((secEl, idx) => {
       secEl.querySelectorAll(".cms-injected").forEach((el) => el.remove());
+      secEl.hidden = false;
+      secEl.style.display = "";
       const ov = builtinOv[String(idx)];
       if (!ov) return;
       if (ov.hidden) {
         secEl.hidden = true;
+        secEl.style.display = "none";
         return;
       }
       if (ov.eyebrow) {
