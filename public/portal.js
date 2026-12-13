@@ -1315,6 +1315,65 @@ function applySiteConfig() {
   const pageCfg = siteConfig.pages?.[pageKey];
   if (pageCfg) {
     const sections = (pageCfg.sections || []).filter((s) => s && s.visible !== false);
+    const nativeSections = [...view.children].filter(
+      (child) =>
+        child.tagName === "SECTION" &&
+        !child.classList.contains("cms-sec"),
+    );
+    const builtinOv = pageCfg.builtinOverrides || {};
+    nativeSections.forEach((secEl, idx) => {
+      secEl.querySelectorAll(".cms-injected").forEach((el) => el.remove());
+      const ov = builtinOv[String(idx)];
+      if (!ov) return;
+      if (ov.hidden) {
+        secEl.hidden = true;
+        return;
+      }
+      if (ov.eyebrow) {
+        const eb = secEl.querySelector(".eyebrow");
+        if (eb) eb.textContent = ov.eyebrow;
+      }
+      if (ov.heading) {
+        const hd = secEl.querySelector("h1, h2, h3");
+        if (hd) hd.textContent = ov.heading;
+      }
+      if (ov.body) {
+        const p =
+          secEl.querySelector(".lead") ||
+          secEl.querySelector(".sh p") ||
+          secEl.querySelector("p:not(.ar):not(.eyebrow)");
+        if (p) p.textContent = ov.body;
+      }
+      const container = secEl.querySelector(".wrap") || secEl;
+      if (ov.extraBody) {
+        const extra = document.createElement("p");
+        extra.className = "cms-body cms-injected";
+        extra.style.marginTop = "12px";
+        extra.textContent = ov.extraBody;
+        container.appendChild(extra);
+      }
+      const imgUrl = cmsMediaUrl(ov.imageKey);
+      if (imgUrl) {
+        const fig = document.createElement("figure");
+        fig.className = "cms-content-media cms-injected";
+        fig.style.marginTop = "16px";
+        fig.innerHTML = `<img src="${h(imgUrl)}" alt="${h(ov.imageAlt || ov.heading || "Section photo")}" loading="lazy">${ov.imageCaption ? `<figcaption>${h(ov.imageCaption)}</figcaption>` : ""}`;
+        container.appendChild(fig);
+      }
+      if (ov.buttonLabel) {
+        const btn = secEl.querySelector(".ctas a, .ctas button, .sh a.btn, .sh button.btn, a.btn, button.btn");
+        if (btn) {
+          btn.textContent = ov.buttonLabel;
+          const safe = cmsSafeHref(ov.buttonHref);
+          if (btn.tagName === "A" && safe) btn.setAttribute("href", safe);
+        } else if (ov.buttonHref) {
+          const wrap = document.createElement("div");
+          wrap.className = "cms-actions cms-injected";
+          wrap.innerHTML = cmsLinkHtml(ov.buttonLabel, ov.buttonHref, "btn em");
+          container.appendChild(wrap);
+        }
+      }
+    });
     if (pageCfg.hideDefault && sections.length > 0) {
       [...view.children].forEach((child) => {
         if (!child.classList.contains("crumbs") && !child.classList.contains("site-banner-stack")) {
