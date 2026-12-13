@@ -162,6 +162,7 @@ export async function onRequest({ request, env, params }) {
         path === "/auth/admin-token" ||
         path === "/public/site-config" ||
         path === "/public/bank-qr" ||
+        path.startsWith("/public/media/") ||
         path === "/donation-settings");
     if (write && !allowCrossOriginApi) {
       const origin = request.headers.get("origin");
@@ -222,7 +223,8 @@ export async function onRequest({ request, env, params }) {
         "/public/site-config",
         "/public/bank-qr",
         "/resources",
-      ].includes(path)
+      ].includes(path) &&
+      !path.startsWith("/public/media/")
     )
       fail(
         "Change your temporary password before using your member account.",
@@ -269,6 +271,7 @@ export async function onRequest({ request, env, params }) {
     if (
       path === "/public/site-config" ||
       path === "/public/bank-qr" ||
+      path.startsWith("/public/media/") ||
       path.startsWith("/admin/ihya")
     ) {
       const handled = await siteCms({

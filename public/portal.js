@@ -1224,27 +1224,140 @@ function resolveBannerKeys() {
   }
   return [...new Set(keys)];
 }
+function cmsMediaUrl(key) {
+  return key && /^media-[a-z0-9-]{8,64}$/i.test(key)
+    ? "/api/public/media/" + encodeURIComponent(key)
+    : "";
+}
+function cmsSafeHref(href) {
+  return href && /^(#|\/|https:\/\/)/i.test(href) ? href : "";
+}
+function cmsLinkHtml(label, href, cls = "btn em") {
+  const safe = cmsSafeHref(href);
+  if (!label || !safe) return "";
+  const ext = /^https:\/\//i.test(safe);
+  return `<a class="${cls}" href="${h(safe)}"${ext ? ' target="_blank" rel="noopener"' : ""}>${h(label)}</a>`;
+}
+function cmsSectionHtml(sec) {
+  if (!sec || sec.visible === false) return "";
+  const tone = ["default", "yellow", "emerald", "dark"].includes(sec.tone)
+    ? sec.tone
+    : "default";
+  const imgUrl = cmsMediaUrl(sec.imageKey);
+  const headHtml = `${sec.eyebrow ? `<span class="eyebrow">${h(sec.eyebrow)}</span>` : ""}${sec.heading ? `<h2 class="cms-heading">${h(sec.heading)}</h2>` : ""}`;
+  const bodyHtml = sec.body ? `<p class="cms-body">${h(sec.body)}</p>` : "";
+  const btnHtml = cmsLinkHtml(sec.buttonLabel, sec.buttonHref, tone === "dark" ? "btn gold" : "btn em");
+  const items = Array.isArray(sec.items) ? sec.items : [];
+
+  if (sec.kind === "notice") {
+    return `<section class="cms-sec cms-tone-${tone}"><div class="wrap"><div class="cms-notice">${imgUrl ? `<img class="cms-notice-img" src="${h(imgUrl)}" alt="${h(sec.imageAlt || sec.heading || "Photo")}">` : ""}<div class="cms-notice-copy">${headHtml}${bodyHtml}</div>${btnHtml ? `<div class="cms-actions">${btnHtml}</div>` : ""}</div></div></section>`;
+  }
+
+  if (sec.kind === "cta") {
+    return `<section class="cms-sec cms-tone-${tone}"><div class="wrap"><div class="cms-cta">${imgUrl ? `<figure class="cms-cta-media"><img src="${h(imgUrl)}" alt="${h(sec.imageAlt || sec.heading || "Photo")}">${sec.imageCaption ? `<figcaption>${h(sec.imageCaption)}</figcaption>` : ""}</figure>` : ""}<div class="cms-cta-copy">${headHtml}${bodyHtml}${btnHtml ? `<div class="cms-actions">${btnHtml}</div>` : ""}</div></div></div></section>`;
+  }
+
+  if (sec.kind === "gallery") {
+    const galleryItems = items.filter((it) => cmsMediaUrl(it.imageKey) || it.title);
+    return `<section class="cms-sec cms-tone-${tone}"><div class="wrap">${headHtml}${bodyHtml}<div class="cms-gallery">${galleryItems
+      .map((it) => {
+        const u = cmsMediaUrl(it.imageKey);
+        return `<figure class="cms-gallery-item">${u ? `<img src="${h(u)}" alt="${h(it.imageAlt || it.title || "Gallery photo")}" loading="lazy">` : ""}${it.title || it.body ? `<figcaption>${it.title ? `<b>${h(it.title)}</b>` : ""}${it.body ? `<span>${h(it.body)}</span>` : ""}</figcaption>` : ""}</figure>`;
+      })
+      .join("")}</div>${btnHtml ? `<div class="cms-actions" style="margin-top:16px">${btnHtml}</div>` : ""}</div></section>`;
+  }
+
+  if (sec.kind === "cards") {
+    return `<section class="cms-sec cms-tone-${tone}"><div class="wrap">${headHtml}${bodyHtml}<div class="cms-cards">${items
+      .map((it) => {
+        const u = cmsMediaUrl(it.imageKey);
+        const link = cmsLinkHtml(it.linkLabel, it.linkHref, "btn sm");
+        return `<article class="card cms-card">${u ? `<img class="cms-card-img" src="${h(u)}" alt="${h(it.imageAlt || it.title || "Card photo")}" loading="lazy">` : ""}${it.subtitle ? `<span class="eyebrow">${h(it.subtitle)}</span>` : ""}${it.title ? `<h3>${h(it.title)}</h3>` : ""}${it.body ? `<p class="cms-card-body">${h(it.body)}</p>` : ""}${link ? `<div class="cms-actions" style="margin-top:10px">${link}</div>` : ""}</article>`;
+      })
+      .join("")}</div>${btnHtml ? `<div class="cms-actions" style="margin-top:16px">${btnHtml}</div>` : ""}</div></section>`;
+  }
+
+  // Default: "content" (Text + Photo)
+  return `<section class="cms-sec cms-tone-${tone}"><div class="wrap"><div class="cms-content${imgUrl ? " has-img" : ""}"><div class="cms-content-copy">${headHtml}${bodyHtml}${btnHtml ? `<div class="cms-actions">${btnHtml}</div>` : ""}</div>${imgUrl ? `<figure class="cms-content-media"><img src="${h(imgUrl)}" alt="${h(sec.imageAlt || sec.heading || "Section photo")}" loading="lazy">${sec.imageCaption ? `<figcaption>${h(sec.imageCaption)}</figcaption>` : ""}</figure>` : ""}</div></div></section>`;
+}
+function resolveActivePageKey() {
+  const raw = (location.hash.slice(1) || "home").replace(/^\/+/, "");
+  if (raw === "portal" && S.pTab && S.pTab !== "over") return "portal/" + S.pTab;
+  if (siteConfig?.pages?.[raw]) return raw;
+  const base = raw.split("/")[0];
+  if (base && siteConfig?.pages?.[base]) return base;
+  return raw;
+}
 function applySiteConfig() {
   if (!siteConfig) return;
   const view = $("#view");
   if (!view) return;
-  view.querySelectorAll(".site-banner-stack").forEach((el) => el.remove());
+  view.querySelectorAll(".site-banner-stack, .cms-slot").forEach((el) => el.remove());
   const banners = siteConfig.banners || {};
   const html = resolveBannerKeys()
     .map((k) => bannerCardHtml(banners[k], k))
     .filter(Boolean)
     .join("");
+  const crumbs = view.querySelector(".crumbs");
   if (html) {
     const stack = document.createElement("div");
     stack.className = "site-banner-stack wrap";
     stack.innerHTML = html;
-    const crumbs = view.querySelector(".crumbs");
     if (crumbs && crumbs.nextSibling) {
       crumbs.parentNode.insertBefore(stack, crumbs.nextSibling);
     } else if (crumbs) {
       crumbs.parentNode.appendChild(stack);
     } else {
       view.prepend(stack);
+    }
+  }
+  const pageKey = resolveActivePageKey();
+  const pageCfg = siteConfig.pages?.[pageKey];
+  if (pageCfg) {
+    const sections = (pageCfg.sections || []).filter((s) => s && s.visible !== false);
+    if (pageCfg.hideDefault && sections.length > 0) {
+      [...view.children].forEach((child) => {
+        if (!child.classList.contains("crumbs") && !child.classList.contains("site-banner-stack")) {
+          child.hidden = true;
+        }
+      });
+    }
+    if (pageCfg.pageTitle) {
+      const heading = view.querySelector("h1, h2");
+      if (heading) heading.textContent = pageCfg.pageTitle;
+    }
+    if (pageCfg.pageSubtitle) {
+      const sub = view.querySelector(".lead, .sh p");
+      if (sub) sub.textContent = pageCfg.pageSubtitle;
+    }
+    const topHtml = sections
+      .filter((s) => s.position === "top" || pageCfg.hideDefault)
+      .map(cmsSectionHtml)
+      .join("");
+    const bottomHtml = pageCfg.hideDefault
+      ? ""
+      : sections
+          .filter((s) => s.position !== "top")
+          .map(cmsSectionHtml)
+          .join("");
+    if (topHtml) {
+      const slot = document.createElement("div");
+      slot.className = "cms-slot cms-slot-top";
+      slot.innerHTML = topHtml;
+      const anchor = view.querySelector(".site-banner-stack") || crumbs;
+      if (anchor && anchor.nextSibling) {
+        anchor.parentNode.insertBefore(slot, anchor.nextSibling);
+      } else if (anchor) {
+        anchor.parentNode.appendChild(slot);
+      } else {
+        view.prepend(slot);
+      }
+    }
+    if (bottomHtml) {
+      const slot = document.createElement("div");
+      slot.className = "cms-slot cms-slot-bottom";
+      slot.innerHTML = bottomHtml;
+      view.appendChild(slot);
     }
   }
   const ov = siteConfig.overrides || {};
