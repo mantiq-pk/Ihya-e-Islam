@@ -60,7 +60,7 @@ function firstPasswordView() {
   return `<section class="sec"><div class="wrap"><div class="card login"><span class="eyebrow">Secure your new account</span><h2>Change your temporary password</h2><p>You must choose a new password before tracking donations or using member services. Your email is ${h(member.email)}.</p><form class="form" data-live-form="password">${field("currentPassword", "Temporary password", "password")}${field("password", "New password (at least 12 characters)", "password")}<p class="err w" role="alert"></p><button class="btn em">Save new password</button></form><p>${action("logout", "Sign out")}</p></div></div></section>`;
 }
 function authView(register = false) {
-  return `<section class="sec"><div class="wrap"><div class="card login"><span class="eyebrow">Member portal</span><h2>${register ? "Join Ihya-e-Islam" : "Assalamu alaikum"}</h2><p>${register ? "Create your member account." : "Sign in to your saved donations, learning and volunteering."}</p><form class="form" data-live-form="${register ? "register" : "login"}" style="grid-template-columns:1fr">${register ? field("name", "Full name") : ""}${field("email", "Email", "email")}${field("password", "Password", "password")}<p class="err" role="alert"></p><button class="btn em">${register ? "Create account" : "Sign in"}</button></form><p>${action(register ? "show-login" : "show-register", register ? "Already a member? Sign in" : "Create an account")}</p></div></div></section>`;
+  return `<section class="sec"><div class="wrap"><div class="card login"><span class="eyebrow">Member portal</span><h2>${register ? "Join Ihya-e-Islam" : "Assalamu alaikum"}</h2><p>${register ? "Create your member account." : "Sign in with your mobile number or email to track your donations, learning and volunteering."}</p><form class="form" data-live-form="${register ? "register" : "login"}" style="grid-template-columns:1fr">${register ? field("name", "Full name") + field("email", "Email", "email") + field("password", "Password (at least 12 characters)", "password") : `<div><label for="identifier">Mobile number or Email</label><input name="identifier" id="identifier" type="text" autocomplete="username" required placeholder="0300 1234567 or you@example.com"></div><div><label for="login-password">Password</label><input name="password" id="login-password" type="password" autocomplete="current-password" required></div>`}<p class="err" role="alert"></p><button class="btn em">${register ? "Create account" : "Sign in"}</button></form><p>${action(register ? "show-login" : "show-register", register ? "Already a member? Sign in" : "Create an account")}</p></div></div></section>`;
 }
 V.portal = () =>
   !loaded
@@ -89,11 +89,17 @@ function portalView() {
     ["settings", "Settings"],
   ];
   const mine = (kind) => records.filter((r) => r.kind === kind);
+  const donationStatusPill = (status) =>
+    status === "confirmed"
+      ? `<span class="status-pill status-pill-confirmed"><span class="status-dot"></span>Confirmed</span>`
+      : status === "cancelled"
+        ? `<span class="status-pill status-pill-cancelled"><span class="status-dot"></span>Cancelled</span>`
+        : `<span class="status-pill status-pill-review"><span class="status-dot"></span>In Review</span>`;
   const cards = (rows) =>
     rows
       .map(
         (r) =>
-          `<div class="card"><span class="tag m">${h(r.status.replaceAll("_", " "))}</span><h3>${h(r.kind === "donation" ? r.data.currency + " " + r.data.amount : r.data.category || r.data.unit || r.kind)}</h3><p>${h(r.id)} · ${h(r.created_at)}</p>${r.kind === "donation" && r.data.frequency === "month" ? `<p>Monthly pledge: ${h(r.data.currency)} ${h(r.data.pledgeAmount || r.data.amount)} · ${r.data.pledgePaused ? "Paused" : "Active (manual transfer)"}</p>${action("pledge", r.data.pledgePaused ? "Resume pledge" : "Pause pledge", r.id)}` : ""}${r.kind === "donation" && r.status === "confirmed" ? `<a class="btn sm" href="/api/receipt/${encodeURIComponent(r.id)}">Download receipt</a>` : ""}</div>`,
+          `<div class="card">${r.kind === "donation" ? donationStatusPill(r.status) : `<span class="tag m">${h(r.status.replaceAll("_", " "))}</span>`}<h3>${h(r.kind === "donation" ? r.data.currency + " " + r.data.amount : r.data.category || r.data.unit || r.kind)}</h3><p>${h(r.id)} · ${h(r.created_at)}</p>${r.kind === "donation" && r.data.hasReceipt ? `<p class="note" style="margin:6px 0">Receipt photo attached</p>` : ""}${r.kind === "donation" && r.data.frequency === "month" ? `<p>Monthly pledge: ${h(r.data.currency)} ${h(r.data.pledgeAmount || r.data.amount)} · ${r.data.pledgePaused ? "Paused" : "Active (manual transfer)"}</p>${action("pledge", r.data.pledgePaused ? "Resume pledge" : "Pause pledge", r.id)}` : ""}${r.kind === "donation" && r.status === "confirmed" ? `<a class="btn sm" href="/api/receipt/${encodeURIComponent(r.id)}">Download receipt</a>` : ""}</div>`,
       )
       .join("") || empty("No records yet.");
   const panes = {
@@ -362,6 +368,8 @@ async function fundMediaView(value) {
   );
   $("#md").classList.add("donation-modal", "fund-media-modal");
 }
+let pendingReceiptFile = null;
+let pendingReceiptPreview = "";
 async function bankDonation(fund) {
   donationDraft = {
     amount: 10000,
@@ -369,6 +377,7 @@ async function bankDonation(fund) {
     fund: "gen",
     frequency: "month",
     donorName: member?.name || "",
+    phone: member?.phone || "",
     email: member?.email || "",
     anonymous: false,
     reference: "",
@@ -379,6 +388,7 @@ async function bankDonation(fund) {
   if (FUNDS.some((f) => f.id === fund)) donationDraft.fund = fund;
   if (member) {
     donationDraft.donorName ||= member.name;
+    donationDraft.phone ||= member.phone || "";
     donationDraft.email ||= member.email;
   }
   const d = donationDraft;
@@ -394,7 +404,7 @@ async function bankDonation(fund) {
       )
       .join(
         "",
-      )}</div>${d.frequency === "once" ? `<div class="donation-monthly-nudge" role="note"><p>${HEART}<span>Thank you for your generosity. If you are able, please consider giving monthly instead. A regular gift, even a smaller one, helps us plan steady support for families all year round. You can pause or stop it at any time.</span></p><button type="button" data-live="donation-frequency" data-value="month">Make it monthly</button></div>` : ""}<div class="donation-amount-heading"><label class="lb" for="donation-amount">Amount</label><div class="seg donation-currency" role="group" aria-label="Currency">${["PKR", "USD"].map((value) => `<button type="button" class="${d.currency === value ? "on" : ""}" aria-pressed="${d.currency === value}" data-live="donation-currency" data-value="${value}">${value}</button>`).join("")}</div></div><div class="amts">${AMTS[d.currency].map((amount) => `<button type="button" class="${Number(d.amount) === amount ? "on" : ""}" aria-pressed="${Number(d.amount) === amount}" data-live="donation-preset" data-value="${amount}">${donationMoney(amount)}</button>`).join("")}</div><div class="amtin"><span aria-hidden="true">${d.currency === "PKR" ? "Rs" : "$"}</span><input id="donation-amount" name="amount" type="number" min="0.01" max="10000000" step="0.01" value="${h(d.amount)}" required></div><span class="lb" id="donation-fund-label">Fund</span><div class="funds" role="group" aria-labelledby="donation-fund-label">${FUNDS.map((f) => `<div class="fund-card${d.fund === f.id ? " on" : ""}" style="--fund:${(FUND_LOOK[f.id] || FUND_LOOK.gen).color}"><button type="button" class="fund-pick" aria-pressed="${d.fund === f.id}" data-live="donation-fund" data-value="${f.id}">${fundIcon(f.id)}<span><b>${h(f.n)}</b><small>${h(f.d)}</small></span></button><button type="button" class="fund-media-link" data-live="fund-media" data-value="${f.id}" aria-label="See our work: ${h(f.n)}">${MEDIA_ICON}See our work</button></div>`).join("")}</div>${d.fund === "zakat" ? `<p style="margin:10px 0">${action("open-zakat", "Calculate zakat")}</p>` : ""}<div class="chk donation-cover"><input id="donation-cover" name="cover" type="checkbox" ${d.cover ? "checked" : ""}><label for="donation-cover" id="donation-cover-label">Add ${donationMoney(donationProcessingCost())} toward processing costs</label></div><p class="err" role="alert"></p><button id="donation-next" class="btn gold donation-next">Donate ${donationMoney(donationTotal())}${d.frequency === "month" ? " monthly" : ""}</button><p class="donation-footnote">Review your details next · No money is collected here</p></form>`,
+      )}</div>${d.frequency === "once" ? `<div class="donation-monthly-nudge" role="note"><p>${HEART}<span>Thank you for your generosity. If you are able, please consider giving monthly instead. A regular gift, even a smaller one, helps us plan steady support for families all year round. You can pause or stop it at any time.</span></p><button type="button" data-live="donation-frequency" data-value="month">Make it monthly</button></div>` : ""}<div class="donation-amount-heading"><label class="lb" for="donation-amount">Amount</label><div class="seg donation-currency" role="group" aria-label="Currency">${["PKR", "USD"].map((value) => `<button type="button" class="${d.currency === value ? "on" : ""}" aria-pressed="${d.currency === value}" data-live="donation-currency" data-value="${value}">${value}</button>`).join("")}</div></div><div class="amts">${AMTS[d.currency].map((amount) => `<button type="button" class="${Number(d.amount) === amount ? "on" : ""}" aria-pressed="${Number(d.amount) === amount}" data-live="donation-preset" data-value="${amount}">${donationMoney(amount)}</button>`).join("")}</div><div class="amtin"><span aria-hidden="true">${d.currency === "PKR" ? "Rs" : "$"}</span><input id="donation-amount" name="amount" type="number" min="0.01" max="10000000" step="0.01" value="${h(d.amount)}" required></div><span class="lb" id="donation-fund-label">Fund</span><div class="funds" role="group" aria-labelledby="donation-fund-label">${FUNDS.map((f) => `<div class="fund-card${d.fund === f.id ? " on" : ""}" style="--fund:${(FUND_LOOK[f.id] || FUND_LOOK.gen).color}"><button type="button" class="fund-pick" aria-pressed="${d.fund === f.id}" data-live="donation-fund" data-value="${f.id}">${fundIcon(f.id)}<span><b>${h(f.n)}</b><small>${h(f.d)}</small></span></button><button type="button" class="fund-media-link" data-live="fund-media" data-value="${f.id}" aria-label="See our work: ${h(f.n)}">${MEDIA_ICON}See our work</button></div>`).join("")}</div>${d.fund === "zakat" ? `<p style="margin:10px 0">${action("open-zakat", "Calculate zakat")}</p>` : ""}<div class="chk donation-cover"><input id="donation-cover" name="cover" type="checkbox" ${d.cover ? "checked" : ""}><label for="donation-cover" id="donation-cover-label">Add ${donationMoney(donationProcessingCost())} toward processing costs</label></div><p class="err" role="alert"></p><button id="donation-next" class="btn gold donation-next">Next: Donate ${donationMoney(donationTotal())}${d.frequency === "month" ? " monthly" : ""}</button><p class="donation-footnote">Copy bank details or scan QR on the next step</p></form>`,
   );
   $("#md").classList.add("donation-modal");
 }
@@ -444,20 +454,14 @@ function updateDonationAmount() {
 }
 async function finishDonation() {
   const settings = await api("/donation-settings");
-  if (donationDraft.paymentMethod !== "bank") {
-    openMd(
-      "Payment option opening soon",
-      `<p class="eyebrow">Final step · Payment availability</p>${donationSummary()}${empty("This payment provider is not connected yet. No money has been collected.")}<p>No donation record has been saved.</p>${action("donation-review", "Back to confirmation")}`,
-    );
-    return;
-  }
   if (!settings.enabled) {
     openMd(
       "Donations opening soon",
-      `<p class="eyebrow">Step 3 of 3 · Payment availability</p>${donationSummary()}${empty("The organization has not published bank account details yet. No money has been collected.")}<p>No donation record has been saved.</p>${action("donation-edit", "Back to details")}`,
+      `<p class="eyebrow">Step 2 of 2 · Payment availability</p>${donationSummary()}${empty("The organization has not published bank account details yet. No money has been collected.")}<p>No donation record has been saved.</p>${action("donation-edit", "Back to details")}`,
     );
     return;
   }
+  const d = donationDraft;
   const bank = settings.bank || {};
   const hasStructuredBank = Boolean(
     bank.bankName || bank.accountTitle || bank.iban || bank.hasQr,
@@ -471,12 +475,13 @@ async function finishDonation() {
       ? `<figure class="bank-dest-qr"><img src="${h(bank.qrUrl)}" alt="Ihya-e-Islam donation payment QR code"><figcaption>Scan in your payment app</figcaption><a class="btn sm bank-qr-download" href="${h(bank.qrDownloadUrl || bank.qrUrl)}" download="ihya-e-islam-donation-qr.png">Download QR</a></figure>`
       : "";
   const bankCardHtml = hasStructuredBank
-    ? `<div class="bank-dest-card" aria-label="Donation bank destination"><div class="bank-dest-head"><span>Donation destination · Bank transfer</span></div><div class="bank-dest-layout"><div class="bank-dest-main"><dl class="bank-dest-list">${bank.bankName ? `<div><dt>Bank</dt><dd>${h(bank.bankName)}</dd></div>` : ""}${bank.accountTitle ? `<div><dt>Account title</dt><dd>${h(bank.accountTitle)}</dd></div>` : ""}${bank.iban ? `<div class="bank-dest-iban-row"><dt>IBAN</dt><dd><code class="bank-dest-iban">${h(bank.iban)}</code><button type="button" class="btn sm bank-copy-btn" data-live="copy-iban" data-value="${h(bank.iban)}">Copy IBAN</button></dd></div>` : ""}${bank.branch ? `<div><dt>Branch</dt><dd>${h(bank.branch)}</dd></div>` : ""}</dl>${bank.instructions ? `<p class="bank-dest-instructions">${h(bank.instructions)}</p>` : ""}</div>${qrHtml}</div></div>`
+    ? `<div class="bank-dest-card" aria-label="Donation bank destination"><div class="bank-dest-head"><span>Transfer via Bank or QR</span></div><div class="bank-dest-layout"><div class="bank-dest-main"><dl class="bank-dest-list">${bank.bankName ? `<div><dt>Bank</dt><dd>${h(bank.bankName)}</dd></div>` : ""}${bank.accountTitle ? `<div><dt>Account title</dt><dd>${h(bank.accountTitle)}</dd></div>` : ""}${bank.iban ? `<div class="bank-dest-iban-row"><dt>IBAN</dt><dd><code class="bank-dest-iban">${h(bank.iban)}</code><button type="button" class="btn sm bank-copy-btn" data-live="copy-iban" data-value="${h(bank.iban)}">Copy IBAN</button></dd></div>` : ""}${bank.branch ? `<div><dt>Branch</dt><dd>${h(bank.branch)}</dd></div>` : ""}</dl>${bank.instructions ? `<p class="bank-dest-instructions">${h(bank.instructions)}</p>` : ""}</div>${qrHtml}</div></div>`
     : `<p class="note" style="white-space:pre-wrap">${h(settings.bankDetails)}</p>`;
   openMd(
-    "Bank transfer donation",
-    `<p class="eyebrow">Step 3 of 3 · Bank transfer</p>${donationSummary()}${regNoteHtml}${bankCardHtml}<p>${h(settings.notice)}</p><form class="form" data-live-form="donation">${!member ? `<div class="w note"><h3>Your donation tracking account</h3><p>Already a member? ${action("donation-login", "Sign in to continue")}</p><label class="chk"><input type="checkbox" name="createAccount" required> Create my member account using ${h(donationDraft.email)} so I can track this donation. My temporary password will be shown once after saving.</label></div>` : ""}<div class="w"><label for="donation-reference">Your bank transfer reference (optional)</label><input id="donation-reference" name="reference" maxlength="200" value="${h(donationDraft.reference || "")}"></div><p class="err w" role="alert"></p><button class="btn gold">Save transfer for review</button>${action("donation-edit", "Back to details")}<p class="note w">Saving this record does not move money. Transfer through your own bank. A receipt becomes available after the finance team verifies payment.</p></form>`,
+    "Complete your donation",
+    `<p class="eyebrow">Step 2 of 2 · Bank details & receipt</p>${donationSummary()}${regNoteHtml}${bankCardHtml}<form class="form" data-live-form="donation"><div><label for="donation-name">Full name</label><input id="donation-name" name="donorName" autocomplete="name" maxlength="100" value="${h(d.donorName)}" ${d.anonymous ? "" : "required"} placeholder="Your name"></div><div><label for="donation-phone">Mobile / WhatsApp number <small style="font-weight:500;color:var(--mut)">(used as your portal login)</small></label><input id="donation-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="40" value="${h(d.phone || "")}" required placeholder="0300 1234567"></div><div class="w chk"><input id="donation-anonymous" name="anonymous" type="checkbox" ${d.anonymous ? "checked" : ""}><label for="donation-anonymous">Give anonymously (hide my name from public donor lists)</label></div><div class="w receipt-upload-box"><span class="lb">Add receipt (optional)</span><p class="receipt-upload-hint">Upload a screenshot or take a photo of your bank/transfer receipt for faster confirmation.</p><div class="receipt-upload-actions"><label class="btn sm receipt-upload-btn">Upload receipt photo<input id="donation-receipt-file" type="file" accept="image/png,image/jpeg,image/webp" hidden></label><label class="btn sm receipt-upload-btn">Take photo<input id="donation-receipt-camera" type="file" accept="image/*" capture="environment" hidden></label>${pendingReceiptFile ? `<button type="button" class="btn sm" data-live="clear-receipt">Remove</button>` : ""}</div>${pendingReceiptPreview ? `<div class="receipt-preview"><img src="${pendingReceiptPreview}" alt="Selected receipt preview"><span>${h(pendingReceiptFile?.name || "Receipt selected")}</span></div>` : ""}</div><p class="err w" role="alert"></p><div class="w donation-review-actions">${action("donation-edit", "Back")}<button class="btn gold">Done</button></div></form>`,
   );
+  $("#md").classList.add("donation-modal");
 }
 async function runAction(button) {
   const key = button.dataset.live,
@@ -524,6 +529,19 @@ async function runAction(button) {
   }
   if (key === "donation-edit") {
     await bankDonation();
+    return;
+  }
+  if (key === "clear-receipt") {
+    pendingReceiptFile = null;
+    if (pendingReceiptPreview) URL.revokeObjectURL(pendingReceiptPreview);
+    pendingReceiptPreview = "";
+    const form = $('[data-live-form="donation"]');
+    if (form) {
+      donationDraft.donorName = form.elements.donorName?.value || "";
+      donationDraft.phone = form.elements.phone?.value || "";
+      donationDraft.anonymous = form.elements.anonymous?.checked === true;
+    }
+    await finishDonation();
     return;
   }
   if (key === "copy-iban") {
@@ -899,26 +917,54 @@ document.addEventListener(
           Number(donationDraft.amount) > 10000000
         )
           throw new Error("Enter a valid donation amount.");
-        reviewDonation();
+        await finishDonation();
       } else if (kind === "donation-contact") {
         rememberDonation(form);
         await finishDonation();
       } else if (kind === "donation") {
-        donationDraft.reference = f.reference || "";
+        donationDraft.donorName = (f.donorName || "").trim();
+        donationDraft.phone = (f.phone || "").trim();
+        donationDraft.anonymous = form.elements.anonymous?.checked === true;
         const result = await send("/records", {
           ...donationDraft,
           amount: donationTotal(),
           giftAmount: Number(donationDraft.amount),
           processingContribution: donationContribution(),
           kind,
-          createAccount:
-            !member && form.elements.createAccount?.checked === true,
+          createAccount: !member,
         });
+        let receiptUploaded = false;
+        if (pendingReceiptFile && result.receiptUploadToken) {
+          try {
+            const up = await fetch(
+              "/api/donations/" + encodeURIComponent(result.id) + "/receipt",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": pendingReceiptFile.type || "image/jpeg",
+                  "X-Receipt-Token": result.receiptUploadToken,
+                },
+                body: await pendingReceiptFile.arrayBuffer(),
+              },
+            );
+            receiptUploaded = up.ok;
+          } catch {
+            // Non-blocking: donation is already saved.
+          }
+        }
+        pendingReceiptFile = null;
+        if (pendingReceiptPreview) URL.revokeObjectURL(pendingReceiptPreview);
+        pendingReceiptPreview = "";
         donationDraft = null;
         await refresh();
+        const credsHtml = result.credentials
+          ? `<section class="card" style="margin:14px 0"><h3>Your Portal Login Credentials</h3><p>Use these to sign in to the Member Portal and track your donation status:</p><dl class="bank-dest-list"><div><dt>Username (Mobile Number)</dt><dd><code class="bank-dest-iban">${h(result.credentials.username)}</code></dd></div><div><dt>Temporary Password</dt><dd><code class="bank-dest-iban">${h(result.credentials.temporaryPassword)}</code></dd></div></dl></section>`
+          : result.existingAccount
+            ? `<section class="card" style="margin:14px 0"><h3>Linked to Your Existing Account</h3><p>Welcome back! This donation has been added to your existing portal account (<b>${h(result.username)}</b>). Sign in with your existing password to view all your donations.</p></section>`
+            : "";
         openMd(
-          "JazakAllahu khayran — thank you for your generosity",
-          `<div class="donation-thanks"><p>Your bank-transfer record has been saved. May Allah accept your intention and generosity.</p><p class="note"><b>Reference: ${h(result.id)}</b><br>Awaiting Finance verification. Saving this record does not transfer money or confirm receipt.</p>${result.credentials ? `<section class="card"><h3>Your new member account</h3><p>Save these details privately. The temporary password is shown only here; it is not sent by email.</p><dl><dt>Login email</dt><dd>${h(result.credentials.email)}</dd><dt>Temporary password</dt><dd class="temporary-password">${h(result.credentials.temporaryPassword)}</dd></dl><p class="note"><b>You must change this password on your first login.</b></p></section>` : ""}<div class="seerah-links"><a class="btn em" href="#${result.credentials ? "portal" : "donation-tracking"}" data-donation-track>Track my donation</a><button class="btn" type="button" data-install-portal>Install the web portal</button></div><p>Keep the portal on your phone to follow donation status, receipts and recorded fieldwork.</p></div>`,
+          "JazakAllahu khayran — Donation Submitted",
+          `<div class="donation-thanks"><div style="margin-bottom:10px"><span class="status-pill status-pill-review"><span class="status-dot"></span>In Review</span></div><p>Your donation has been recorded. Once our admin confirms your payment, its status will turn <b style="color:#15803d">green (Confirmed)</b> in your Member Portal.</p>${receiptUploaded ? `<p class="note" style="border-color:#86efac;background:#f0fdf4;color:#14532d"><b>Receipt photo attached</b> — sent directly to the Ihya-e-Islam admin team for verification.</p>` : ""}<p class="note"><b>Reference: ${h(result.id)}</b></p>${credsHtml}<div class="seerah-links"><a class="btn em" href="#portal/don" data-donation-track>Open Member Portal</a><button class="btn" type="button" data-install-portal>Install the web portal</button></div></div>`,
         );
       } else if (kind === "bench") {
         await send(
@@ -1194,6 +1240,27 @@ document.addEventListener(
     if (event.target.id === "donation-cover") {
       donationDraft.cover = event.target.checked;
       updateDonationAmount();
+    }
+    if (
+      event.target.id === "donation-receipt-file" ||
+      event.target.id === "donation-receipt-camera"
+    ) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      if (file.size > 4 * 1024 * 1024) {
+        toast("Receipt image must be 4 MB or smaller.");
+        return;
+      }
+      pendingReceiptFile = file;
+      if (pendingReceiptPreview) URL.revokeObjectURL(pendingReceiptPreview);
+      pendingReceiptPreview = URL.createObjectURL(file);
+      const form = $('[data-live-form="donation"]');
+      if (form && donationDraft) {
+        donationDraft.donorName = form.elements.donorName?.value || "";
+        donationDraft.phone = form.elements.phone?.value || "";
+        donationDraft.anonymous = form.elements.anonymous?.checked === true;
+      }
+      void finishDonation();
     }
   },
   true,

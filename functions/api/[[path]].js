@@ -56,6 +56,41 @@ function phoneNumber(value) {
     fail("Enter a valid mobile or WhatsApp number, e.g. 0300 1234567.");
   return digits;
 }
+function makeDonorTempPassword(name, phone) {
+  const firstWord = String(name || "")
+    .trim()
+    .split(/\s+/)[0]
+    ?.replace(/[^a-zA-Z0-9]/g, "")
+    .toLowerCase();
+  const base = firstWord && firstWord.length >= 2 ? firstWord : "donor";
+  const last3 = String(phone || "").replace(/\D/g, "").slice(-3) || "123";
+  return base + last3;
+}
+const RECEIPT_MIMES = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
+const RECEIPT_MAX_BYTES = 4 * 1024 * 1024;
+function validReceiptMagic(bytes, mime) {
+  if (bytes.length < 12) return false;
+  if (mime === "image/png")
+    return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  if (mime === "image/jpeg")
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (mime === "image/webp")
+    return (
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    );
+  return false;
+}
 const hex = (bytes) =>
   Array.from(new Uint8Array(bytes), (b) =>
     b.toString(16).padStart(2, "0"),
@@ -178,7 +213,7 @@ export async function onRequest({ request, env, params }) {
     const user = rawToken
       ? await db
           .prepare(
-            "SELECT users.id,email,name,role,must_change_password FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=? AND expires>?",
+            "SELECT users.id,email,name,role,phone,must_change_password FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=? AND expires>?",
           )
           .bind(await digest(rawToken), Date.now())
           .first()
@@ -334,13 +369,13 @@ export async function onRequest({ request, env, params }) {
     if (["/auth/register", "/auth/login"].includes(path) && method === "POST") {
       await limit(db, "auth:" + ip, 25);
       const b = await body(request),
-        e = email(b.email),
         pw = text(b.password, 128);
       let u;
       if (path.endsWith("register")) {
+        const e = email(b.email);
         if (pw.length < 12) fail("Use a password with at least 12 characters.");
         const name = text(b.name, 100);
-        u = { id: id(), name, email: e, role: "member" };
+        u = { id: id(), name, email: e, role: "member", phone: null };
         try {
           await db
             .prepare(
@@ -355,16 +390,29 @@ export async function onRequest({ request, env, params }) {
           );
         }
       } else {
-        u = await db
-          .prepare("SELECT * FROM users WHERE email=?")
-          .bind(e)
-          .first();
+        const rawIdent = text(b.identifier || b.email, 254);
+        if (rawIdent.includes("@")) {
+          const e = email(rawIdent);
+          u = await db
+            .prepare("SELECT * FROM users WHERE LOWER(email)=?")
+            .bind(e)
+            .first();
+        } else {
+          const ph = phoneNumber(rawIdent);
+          const digitsOnly = ph.replace(/^\+/, "");
+          u = await db
+            .prepare(
+              "SELECT * FROM users WHERE phone=? OR phone=? OR LOWER(email)=?",
+            )
+            .bind(ph, digitsOnly, ph.toLowerCase() + "@phone.ihya.local")
+            .first();
+        }
         const candidate = await password(
           pw,
           u?.password.split(":")[0] || "00000000000000000000000000000000",
         );
         if (!u || !same(candidate, u.password))
-          fail("Email or password is incorrect.", 401);
+          fail("Username/phone or password is incorrect.", 401);
       }
       responseOwnerEmail = u.email;
       const token = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -378,6 +426,7 @@ export async function onRequest({ request, env, params }) {
             id: u.id,
             name: u.name,
             email: u.email,
+            phone: u.phone || null,
             role: u.role,
             must_change_password: u.must_change_password || 0,
           },
@@ -680,7 +729,9 @@ export async function onRequest({ request, env, params }) {
         kind = b.kind,
         status = "received";
       let newDonor = null,
-        temporaryPassword = null;
+        existingDonor = null,
+        temporaryPassword = null,
+        receiptUploadToken = "";
       if (kind === "volunteer") {
         auth();
         data = {
@@ -737,7 +788,8 @@ export async function onRequest({ request, env, params }) {
       } else if (kind === "newsletter") {
         data = { email: email(b.email) };
       } else if (kind === "donation") {
-        if (!user && b.createAccount !== true) auth();
+        const hasPhoneFlow = Boolean(b.phone && String(b.phone).trim());
+        if (!user && !hasPhoneFlow && b.createAccount !== true) auth();
         const siteCfg = await getSiteConfig(db, env);
         if (!siteCfg.donation.enabled)
           fail(
@@ -760,32 +812,82 @@ export async function onRequest({ request, env, params }) {
           Math.abs(giftAmount + processingContribution - amount) > 0.005
         )
           fail("The gift and processing contribution must match the total.");
+
+        const donorName =
+          optional(b.donorName || user?.name, 100) ||
+          (b.anonymous === true ? "Anonymous Donor" : text(b.donorName || user?.name, 100));
+
+        let donorPhone = "";
+        let donorEmail = "";
+        if (hasPhoneFlow) {
+          donorPhone = phoneNumber(b.phone);
+          donorEmail = optional(b.email, 254)
+            ? email(b.email)
+            : donorPhone + "@phone.ihya.local";
+        } else {
+          donorEmail = email(b.email || user?.email);
+          donorPhone = user?.phone || "";
+        }
+
+        receiptUploadToken = hex(crypto.getRandomValues(new Uint8Array(24)));
         data = {
           giftAmount,
           processingContribution,
           paymentMethod: "bank",
           amount,
           currency: b.currency,
-          donorName: text(b.donorName || user?.name, 100),
-          email: email(b.email || user?.email),
+          donorName,
+          phone: donorPhone,
+          email: donorEmail,
           fund: text(b.fund, 100),
           frequency: b.frequency === "month" ? "month" : "once",
           reference: String(b.reference || "").slice(0, 200),
           anonymous: b.anonymous === true,
+          hasReceipt: false,
+          receiptTokenHash: await digest(receiptUploadToken),
         };
+
         if (!user) {
-          await limit(db, "donor-account:" + ip, 8);
-          const exists = await db
-            .prepare("SELECT id FROM users WHERE email=?")
-            .bind(data.email)
-            .first();
-          if (exists)
-            fail(
-              "Unable to create an account with this email. If you already have an account, sign in to continue.",
-              409,
-            );
-          temporaryPassword = hex(crypto.getRandomValues(new Uint8Array(18)));
-          newDonor = { id: id(), name: data.donorName, email: data.email };
+          await limit(db, "donor-account:" + ip, 20);
+          if (hasPhoneFlow) {
+            const digitsOnly = donorPhone.replace(/^\+/, "");
+            const found = await db
+              .prepare(
+                "SELECT id, name, email, phone FROM users WHERE phone=? OR phone=? OR LOWER(email)=?",
+              )
+              .bind(donorPhone, digitsOnly, donorPhone.toLowerCase() + "@phone.ihya.local")
+              .first();
+            if (found) {
+              existingDonor = found;
+            } else {
+              temporaryPassword = makeDonorTempPassword(donorName, donorPhone);
+              newDonor = {
+                id: id(),
+                name: donorName,
+                email: donorEmail,
+                phone: donorPhone,
+                mustChangePassword: 0,
+              };
+            }
+          } else {
+            const exists = await db
+              .prepare("SELECT id FROM users WHERE email=?")
+              .bind(data.email)
+              .first();
+            if (exists)
+              fail(
+                "Unable to create an account with this email. If you already have an account, sign in to continue.",
+                409,
+              );
+            temporaryPassword = hex(crypto.getRandomValues(new Uint8Array(18)));
+            newDonor = {
+              id: id(),
+              name: data.donorName,
+              email: data.email,
+              phone: null,
+              mustChangePassword: 1,
+            };
+          }
         }
         status = "awaiting_transfer";
       } else fail("Unknown submission type.");
@@ -799,7 +901,7 @@ export async function onRequest({ request, env, params }) {
           kind,
           kind === "report" && data.anonymous
             ? null
-            : newDonor?.id || user?.id || null,
+            : newDonor?.id || existingDonor?.id || user?.id || null,
           JSON.stringify(data),
           status,
         );
@@ -809,13 +911,15 @@ export async function onRequest({ request, env, params }) {
           await db.batch([
             db
               .prepare(
-                "INSERT INTO users(id,email,name,password,must_change_password) VALUES(?,?,?,?,1)",
+                "INSERT INTO users(id,email,name,password,phone,must_change_password) VALUES(?,?,?,?,?,?)",
               )
               .bind(
                 newDonor.id,
                 newDonor.email,
                 newDonor.name,
                 await password(temporaryPassword),
+                newDonor.phone || null,
+                newDonor.mustChangePassword ?? 1,
               ),
             recordInsert,
           ]);
@@ -830,18 +934,75 @@ export async function onRequest({ request, env, params }) {
         {
           id: rid,
           status,
+          ...(receiptUploadToken ? { receiptUploadToken } : {}),
+          ...(existingDonor
+            ? {
+                existingAccount: true,
+                username: existingDonor.phone || data.phone || existingDonor.email,
+              }
+            : {}),
           ...(newDonor
             ? {
+                existingAccount: false,
                 credentials: {
+                  username: newDonor.phone || newDonor.email,
+                  phone: newDonor.phone || "",
                   email: newDonor.email,
                   temporaryPassword,
-                  mustChangePassword: true,
+                  mustChangePassword: Boolean(newDonor.mustChangePassword),
                 },
               }
             : {}),
         },
         201,
       );
+    }
+    if (
+      path.startsWith("/donations/") &&
+      path.endsWith("/receipt") &&
+      (method === "POST" || method === "PUT")
+    ) {
+      await limit(db, "receipt-upload:" + ip, 30);
+      const donationId = decodeURIComponent(
+        path.slice("/donations/".length, -"/receipt".length),
+      );
+      const row = await db
+        .prepare("SELECT id, user_id, data FROM records WHERE id=? AND kind='donation'")
+        .bind(donationId)
+        .first();
+      if (!row) fail("Donation record not found.", 404);
+      const recData = JSON.parse(row.data);
+      const tokenHeader = request.headers.get("x-receipt-token") || "";
+      const tokenOk =
+        Boolean(tokenHeader) &&
+        Boolean(recData.receiptTokenHash) &&
+        same(await digest(tokenHeader), recData.receiptTokenHash);
+      const ownerOk = Boolean(user && row.user_id === user.id);
+      if (!tokenOk && !ownerOk)
+        fail("Not authorized to upload a receipt for this donation.", 403);
+      const rawMime = (request.headers.get("content-type") || "")
+        .split(";")[0]
+        .trim()
+        .toLowerCase();
+      if (!RECEIPT_MIMES[rawMime])
+        fail("Upload a PNG, JPEG, or WebP photo of your receipt.");
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      if (!bytes.length || bytes.length > RECEIPT_MAX_BYTES)
+        fail("Receipt image must be 4 MB or smaller.", 413);
+      if (!validReceiptMagic(bytes, rawMime))
+        fail("Uploaded file is not a valid PNG, JPEG, or WebP image.");
+      await db
+        .prepare(
+          "INSERT INTO donation_receipts(record_id, mime, size, data) VALUES(?, ?, ?, ?) ON CONFLICT(record_id) DO UPDATE SET mime=excluded.mime, size=excluded.size, data=excluded.data, created_at=CURRENT_TIMESTAMP",
+        )
+        .bind(donationId, rawMime, bytes.length, bytes)
+        .run();
+      recData.hasReceipt = true;
+      await db
+        .prepare("UPDATE records SET data=? WHERE id=?")
+        .bind(JSON.stringify(recData), donationId)
+        .run();
+      return json({ ok: true, hasReceipt: true }, 201);
     }
     if (path === "/donation-settings") {
       const siteCfg = await getSiteConfig(db, env);
