@@ -161,6 +161,7 @@ export async function onRequest({ request, env, params }) {
       (Boolean(bearerToken) ||
         path === "/auth/admin-token" ||
         path === "/public/site-config" ||
+        path === "/public/bank-qr" ||
         path === "/donation-settings");
     if (write && !allowCrossOriginApi) {
       const origin = request.headers.get("origin");
@@ -219,6 +220,7 @@ export async function onRequest({ request, env, params }) {
         "/health",
         "/donation-settings",
         "/public/site-config",
+        "/public/bank-qr",
         "/resources",
       ].includes(path)
     )
@@ -264,7 +266,11 @@ export async function onRequest({ request, env, params }) {
       });
       if (handled) return handled;
     }
-    if (path === "/public/site-config" || path.startsWith("/admin/ihya")) {
+    if (
+      path === "/public/site-config" ||
+      path === "/public/bank-qr" ||
+      path.startsWith("/admin/ihya")
+    ) {
       const handled = await siteCms({
         path,
         method,
@@ -272,6 +278,9 @@ export async function onRequest({ request, env, params }) {
         user,
         roles,
         env,
+        request,
+        url,
+        cors,
         json,
         fail,
         body: () => body(request),

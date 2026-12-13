@@ -459,13 +459,19 @@ async function finishDonation() {
     return;
   }
   const bank = settings.bank || {};
-  const hasStructuredBank = Boolean(bank.bankName || bank.accountTitle || bank.iban);
+  const hasStructuredBank = Boolean(
+    bank.bankName || bank.accountTitle || bank.iban || bank.hasQr,
+  );
   const regNoteHtml =
     settings.registrationNoteEnabled && settings.registrationNote
       ? `<div class="bank-reg-note" role="note"><strong>Registration in progress</strong><p>${h(settings.registrationNote)}</p></div>`
       : "";
+  const qrHtml =
+    bank.hasQr && bank.qrUrl
+      ? `<figure class="bank-dest-qr"><img src="${h(bank.qrUrl)}" alt="Ihya-e-Islam donation payment QR code"><figcaption>Scan in your payment app</figcaption><a class="btn sm bank-qr-download" href="${h(bank.qrDownloadUrl || bank.qrUrl)}" download="ihya-e-islam-donation-qr.png">Download QR</a></figure>`
+      : "";
   const bankCardHtml = hasStructuredBank
-    ? `<div class="bank-dest-card" aria-label="Donation bank destination"><div class="bank-dest-head"><span>Donation destination · Bank transfer</span></div><dl class="bank-dest-list">${bank.bankName ? `<div><dt>Bank</dt><dd>${h(bank.bankName)}</dd></div>` : ""}${bank.accountTitle ? `<div><dt>Account title</dt><dd>${h(bank.accountTitle)}</dd></div>` : ""}${bank.iban ? `<div class="bank-dest-iban-row"><dt>IBAN</dt><dd><code class="bank-dest-iban">${h(bank.iban)}</code><button type="button" class="btn sm bank-copy-btn" data-live="copy-iban" data-value="${h(bank.iban)}">Copy IBAN</button></dd></div>` : ""}${bank.branch ? `<div><dt>Branch</dt><dd>${h(bank.branch)}</dd></div>` : ""}</dl>${bank.instructions ? `<p class="bank-dest-instructions">${h(bank.instructions)}</p>` : ""}</div>`
+    ? `<div class="bank-dest-card" aria-label="Donation bank destination"><div class="bank-dest-head"><span>Donation destination · Bank transfer</span></div><div class="bank-dest-layout"><div class="bank-dest-main"><dl class="bank-dest-list">${bank.bankName ? `<div><dt>Bank</dt><dd>${h(bank.bankName)}</dd></div>` : ""}${bank.accountTitle ? `<div><dt>Account title</dt><dd>${h(bank.accountTitle)}</dd></div>` : ""}${bank.iban ? `<div class="bank-dest-iban-row"><dt>IBAN</dt><dd><code class="bank-dest-iban">${h(bank.iban)}</code><button type="button" class="btn sm bank-copy-btn" data-live="copy-iban" data-value="${h(bank.iban)}">Copy IBAN</button></dd></div>` : ""}${bank.branch ? `<div><dt>Branch</dt><dd>${h(bank.branch)}</dd></div>` : ""}</dl>${bank.instructions ? `<p class="bank-dest-instructions">${h(bank.instructions)}</p>` : ""}</div>${qrHtml}</div></div>`
     : `<p class="note" style="white-space:pre-wrap">${h(settings.bankDetails)}</p>`;
   openMd(
     "Bank transfer donation",
