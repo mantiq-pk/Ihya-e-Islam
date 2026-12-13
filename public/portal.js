@@ -8,11 +8,28 @@ let member = null,
   portalError = "";
 const h = esc;
 async function api(path, options = {}) {
-  const response = await fetch("/api" + path, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...options.headers },
-  });
-  const data = await response.json();
+  let response;
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      response = await fetch("/api" + path, {
+        ...options,
+        headers: { "Content-Type": "application/json", ...options.headers },
+      });
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      }
+    }
+  }
+  if (!response) {
+    throw new Error(
+      "Connection interrupted. Please check your internet and click Done again.",
+    );
+  }
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "Request failed");
   if (options.method && !["GET", "HEAD"].includes(options.method))
     window.invalidatePortalOverview?.();
@@ -956,7 +973,7 @@ document.addEventListener(
         if (pendingReceiptPreview) URL.revokeObjectURL(pendingReceiptPreview);
         pendingReceiptPreview = "";
         donationDraft = null;
-        await refresh();
+        await refresh().catch(() => {});
         const credsHtml = result.credentials
           ? `<section class="card" style="margin:14px 0"><h3>Your Portal Login Credentials</h3><p>Use these to sign in to the Member Portal and track your donation status:</p><dl class="bank-dest-list"><div><dt>Username (Mobile Number)</dt><dd><code class="bank-dest-iban">${h(result.credentials.username)}</code></dd></div><div><dt>Temporary Password</dt><dd><code class="bank-dest-iban">${h(result.credentials.temporaryPassword)}</code></dd></div></dl></section>`
           : result.existingAccount
